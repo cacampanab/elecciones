@@ -2,6 +2,8 @@
 
 namespace App\Controllers\Web;
 
+use App\Libraries\SessionService;
+
 class UserController extends BaseWebController
 {
     public function index()
@@ -92,7 +94,16 @@ class UserController extends BaseWebController
             return redirect()->to(base_url('users'))->with('error', 'No puede eliminar su propio usuario.');
         }
 
-        $this->userModel->delete($id);
+        $user = $this->userModel->find($id);
+        if (!$user) {
+            return redirect()->to(base_url('users'))->with('error', 'El usuario no existe.');
+        }
+
+        if (!$this->userModel->softDeleteAndRelease($id)) {
+            return redirect()->to(base_url('users'))->with('error', 'No se pudo eliminar el usuario.');
+        }
+
+        (new SessionService())->revokeAllForUser($id, (int)session()->get('user_id'), 'user_deleted');
         $this->logAudit('delete_user', 'users', $id);
         return redirect()->to(base_url('users'))->with('success', 'Usuario eliminado');
     }

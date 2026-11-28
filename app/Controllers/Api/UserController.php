@@ -3,6 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
+use App\Libraries\SessionService;
 
 class UserController extends BaseController
 {
@@ -84,10 +85,16 @@ class UserController extends BaseController
 
     public function delete($id = null)
     {
-        if (!$this->userModel->find($id)) return errorResponse('Usuario no encontrado', 404);
+        $id = (int)$id;
+        $user = $this->userModel->find($id);
+        if (!$user) return errorResponse('Usuario no encontrado', 404);
 
-        $oldValues = $this->userModel->find($id);
-        $this->userModel->delete($id);
+        $oldValues = $user;
+        if (!$this->userModel->softDeleteAndRelease($id)) {
+            return errorResponse('No se pudo eliminar el usuario', 400);
+        }
+
+        (new SessionService())->revokeAllForUser($id, $this->getUserId(), 'user_deleted');
         $this->logAudit('delete_user', 'users', $id, (array)$oldValues);
 
         return jsonResponse(null, 'Usuario eliminado');
