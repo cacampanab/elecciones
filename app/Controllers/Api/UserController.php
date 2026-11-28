@@ -70,8 +70,13 @@ class UserController extends BaseController
         if ($this->request->getVar('password')) $data['password'] = password_hash($this->request->getVar('password'), PASSWORD_BCRYPT);
         if ($this->request->getVar('is_active') !== null) $data['is_active'] = $this->request->getVar('is_active');
 
+        // El placeholder {id} de is_unique se llena desde los datos de validación.
+        $data['id'] = (int)$id;
+
         $oldValues = $this->userModel->find($id);
-        $this->userModel->update($id, $data);
+        if (!$this->userModel->update($id, $data)) {
+            return errorResponse('No se pudo actualizar el usuario', 400, $this->userModel->errors());
+        }
         $this->logAudit('update_user', 'users', $id, (array)$oldValues, $data);
 
         return jsonResponse(null, 'Usuario actualizado');

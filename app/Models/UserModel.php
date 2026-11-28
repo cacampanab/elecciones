@@ -21,6 +21,7 @@ class UserModel extends Model
     protected $deletedField = 'deleted_at';
 
     protected $validationRules = [
+        'id'       => 'permit_empty|integer',
         'username' => 'required|is_unique[users.username,id,{id}]|min_length[3]|max_length[50]',
         'email'    => 'required|valid_email|is_unique[users.email,id,{id}]',
         'cedula'   => 'permit_empty|is_unique[users.cedula,id,{id}]',

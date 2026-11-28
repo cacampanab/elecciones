@@ -11,6 +11,7 @@
         <thead class="table-light"><tr><th>#</th><th>Usuario</th><th>Nombres</th><th>Email</th><th>Rol</th><th>Cédula</th><th>Estado</th><th>Acciones</th></tr></thead>
         <tbody>
           <?php $i=1; foreach ($users as $u): ?>
+          <?php $editData = (array)$u; unset($editData['password']); ?>
           <tr>
             <td><?= $i++ ?></td>
             <td><strong><?= esc($u->username) ?></strong></td>
@@ -20,7 +21,7 @@
             <td><?= esc($u->cedula) ?></td>
             <td><span class="badge bg-<?= $u->is_active ? 'success' : 'danger' ?>"><?= $u->is_active ? 'Activo' : 'Inactivo' ?></span></td>
             <td>
-              <button class="btn btn-sm btn-outline-primary" onclick="editUser(<?= htmlspecialchars(json_encode($u)) ?>)"><i class="bi bi-pencil"></i></button>
+              <button class="btn btn-sm btn-outline-primary" onclick="editUser(<?= htmlspecialchars(json_encode($editData), ENT_QUOTES, 'UTF-8') ?>)"><i class="bi bi-pencil"></i></button>
               <button class="btn btn-sm btn-outline-danger" onclick="deleteUser(<?= $u->id ?>)"><i class="bi bi-trash"></i></button>
             </td>
           </tr>
@@ -90,6 +91,7 @@ function editUser(u) {
   document.getElementById('f_phone').value = u.phone || '';
   document.getElementById('f_role_id').value = u.role_id;
   document.getElementById('f_is_active').value = u.is_active;
+  document.getElementById('f_password').value = '';
   document.getElementById('f_password').required = false;
   document.getElementById('passLabel').textContent = '(dejar vacío para no cambiar)';
   new bootstrap.Modal(document.getElementById('userModal')).show();

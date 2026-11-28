@@ -18,37 +18,80 @@ class UserController extends BaseWebController
 
     public function save()
     {
-        $id = $this->request->getPost('id');
+        $redirect = $this->requireAuth();
+        if ($redirect) return $redirect;
+        $redirect = $this->requireRole('Administrador General');
+        if ($redirect) return $redirect;
+
+        $id = (int)$this->request->getPost('id');
+        $cedula = trim((string)$this->request->getPost('cedula'));
+
         $data = [
-            'username' => $this->request->getPost('username'),
-            'email' => $this->request->getPost('email'),
-            'first_name' => $this->request->getPost('first_name'),
-            'last_name' => $this->request->getPost('last_name'),
-            'cedula' => $this->request->getPost('cedula'),
-            'phone' => $this->request->getPost('phone'),
-            'role_id' => $this->request->getPost('role_id'),
-            'is_active' => $this->request->getPost('is_active') ?? 1,
+            'username' => trim((string)$this->request->getPost('username')),
+            'email' => trim((string)$this->request->getPost('email')),
+            'first_name' => trim((string)$this->request->getPost('first_name')),
+            'last_name' => trim((string)$this->request->getPost('last_name')),
+            'cedula' => $cedula !== '' ? $cedula : null,
+            'phone' => trim((string)$this->request->getPost('phone')),
+            'role_id' => (int)$this->request->getPost('role_id'),
+            'is_active' => (int)($this->request->getPost('is_active') ?? 1),
         ];
 
-        if ($password = $this->request->getPost('password')) {
+        if ($data['username'] === '' || $data['email'] === '' || $data['first_name'] === ''
+            || $data['last_name'] === '' || $data['role_id'] <= 0) {
+            return redirect()->back()->with('error', 'Complete usuario, email, nombres, apellidos y rol.')->withInput();
+        }
+
+        $password = (string)$this->request->getPost('password');
+        if ($password !== '') {
             $data['password'] = password_hash($password, PASSWORD_BCRYPT);
         }
 
         if ($id) {
-            if (!isset($data['password'])) unset($data['password']);
-            $this->userModel->update($id, $data);
+            // El placeholder {id} de is_unique se llena desde los datos de validación.
+            $data['id'] = $id;
+            if (!isset($data['password'])) {
+                unset($data['password']);
+            }
+
+            if (!$this->userModel->update($id, $data)) {
+                $errors = $this->userModel->errors();
+                $message = $errors ? implode(' ', $errors) : 'No se pudo actualizar el usuario.';
+                return redirect()->back()->with('error', $message)->withInput();
+            }
+
             $this->logAudit('update_user', 'users', $id);
             return redirect()->to(base_url('users'))->with('success', 'Usuario actualizado');
-        } else {
-            $data['password'] = password_hash($this->request->getPost('password'), PASSWORD_BCRYPT);
-            $id = $this->userModel->insert($data);
-            $this->logAudit('create_user', 'users', $id);
-            return redirect()->to(base_url('users'))->with('success', 'Usuario creado');
         }
+
+        if ($password === '') {
+            return redirect()->back()->with('error', 'La contraseña es obligatoria para un usuario nuevo.')->withInput();
+        }
+
+        $data['password'] = password_hash($password, PASSWORD_BCRYPT);
+        $newId = $this->userModel->insert($data);
+        if (!$newId) {
+            $errors = $this->userModel->errors();
+            $message = $errors ? implode(' ', $errors) : 'No se pudo crear el usuario.';
+            return redirect()->back()->with('error', $message)->withInput();
+        }
+
+        $this->logAudit('create_user', 'users', $newId);
+        return redirect()->to(base_url('users'))->with('success', 'Usuario creado');
     }
 
     public function delete($id)
     {
+        $redirect = $this->requireAuth();
+        if ($redirect) return $redirect;
+        $redirect = $this->requireRole('Administrador General');
+        if ($redirect) return $redirect;
+
+        $id = (int)$id;
+        if ($id === (int)session()->get('user_id')) {
+            return redirect()->to(base_url('users'))->with('error', 'No puede eliminar su propio usuario.');
+        }
+
         $this->userModel->delete($id);
         $this->logAudit('delete_user', 'users', $id);
         return redirect()->to(base_url('users'))->with('success', 'Usuario eliminado');
