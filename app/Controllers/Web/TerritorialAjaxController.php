@@ -54,7 +54,14 @@ class TerritorialAjaxController extends BaseWebController
             }
         }
 
-        return $this->response->setJSON($builder->findAll());
+        $rows = $builder
+            ->orderBy('political_parties.list_number', 'ASC')
+            ->orderBy('political_parties.name', 'ASC')
+            ->orderBy('candidates.last_name', 'ASC')
+            ->orderBy('candidates.first_name', 'ASC')
+            ->findAll();
+
+        return $this->response->setJSON($rows);
     }
 
     public function concejalListsByStation($psId, $dignityId)
