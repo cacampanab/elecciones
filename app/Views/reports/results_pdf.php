@@ -119,7 +119,7 @@ strong { color: #1a237e; }
 <td class="header-left">
 <div class="eyebrow">Sistema de Control Electoral</div>
 <h1>Reporte de Resultados</h1>
-<div class="subtitle"><strong><?= esc($election->name ?? 'N/D') ?></strong> &nbsp;·&nbsp; <?= esc($dignity->name ?? 'N/D') ?></div>
+<div class="subtitle"><strong><?= esc($election->name ?? 'N/D') ?></strong> &nbsp;·&nbsp; <?= esc($dignity->name ?? 'N/D') ?><?= !empty($report['scope_label']) ? ' &nbsp;·&nbsp; ' . esc($report['scope_label']) : '' ?></div>
 </td>
 <td class="header-right">
 <div class="status-badge <?= $report['preliminary'] ? '' : 'is-final' ?>"><?= $report['preliminary'] ? 'Informe preliminar' : 'Informe final' ?></div>
@@ -147,6 +147,32 @@ strong { color: #1a237e; }
 </tr>
 </tbody>
 </table>
+
+<div class="section avoid">
+<h2>Resumen de votos por candidato</h2>
+<?php if ($results): ?>
+<table class="data-table compact">
+<thead>
+<tr>
+<th style="width: 12%">Lista</th>
+<th>Candidato</th>
+<th class="right" style="width: 18%">% de votos</th>
+</tr>
+</thead>
+<tbody>
+<?php foreach ($results as $result): ?>
+<tr>
+<td><?= esc($result->list_number ?: 'N/D') ?></td>
+<td><?= esc($result->full_name) ?></td>
+<td class="right"><?= $pct($result->pct_valid) ?></td>
+</tr>
+<?php endforeach; ?>
+</tbody>
+</table>
+<?php else: ?>
+<div class="empty">No hay candidatos para el ámbito seleccionado.</div>
+<?php endif; ?>
+</div>
 
 <div class="section">
 <h2>Resultados por candidato</h2>
@@ -280,12 +306,12 @@ strong { color: #1a237e; }
 </div>
 
 <div class="section">
-<h2>Resultados por provincia</h2>
+<h2>Resultados por <?= esc(strtolower($report['breakdown_label'] ?? 'Provincia')) ?></h2>
 <?php if ($report['provinces']): ?>
 <table class="data-table provinces">
 <thead>
 <tr>
-<th>Provincia</th>
+<th><?= esc($report['breakdown_label'] ?? 'Provincia') ?></th>
 <th class="right">JRV</th>
 <th class="right">Actas</th>
 <th class="right">Cobertura</th>
@@ -328,9 +354,9 @@ strong { color: #1a237e; }
 </tr>
 </tfoot>
 </table>
-<p class="muted" style="margin-top: 4pt; font-size: 6.6pt;">La cobertura se calcula sobre las JRV registradas. La participación se calcula sobre los electores de las actas con resultados.</p>
+<p class="muted" style="margin-top: 4pt; font-size: 6.6pt;">La cobertura se calcula sobre las JRV del ámbito y dignidad seleccionados. La participación se calcula sobre los electores de las actas con resultados.</p>
 <?php else: ?>
-<div class="empty">No hay provincias registradas para la elección seleccionada.</div>
+<div class="empty">No hay datos para el ámbito seleccionado.</div>
 <?php endif; ?>
 </div>
 
@@ -349,7 +375,7 @@ strong { color: #1a237e; }
 <?php if ($report['inconsistency_summary']['by_province']): ?>
 <table class="data-table compact">
 <thead>
-<tr><th>Provincia</th><th class="right">Errores</th><th class="right">Novedades</th><th class="right">Total</th></tr>
+<tr><th><?= esc($report['breakdown_label'] ?? 'Provincia') ?></th><th class="right">Errores</th><th class="right">Novedades</th><th class="right">Total</th></tr>
 </thead>
 <tbody>
 <?php foreach ($report['inconsistency_summary']['by_province'] as $item): ?>

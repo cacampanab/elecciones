@@ -16,8 +16,13 @@ class ReportService
         $this->db = db_connect();
     }
 
-    public function build(int $electionId, int $dignityId, string $generatedBy = ''): array
-    {
+    public function build(
+        int $electionId,
+        int $dignityId,
+        ?int $provinceId = null,
+        ?int $cantonId = null,
+        string $generatedBy = ''
+    ): array {
         $election = $this->db->table('elections')->where('id', $electionId)->get()->getRow();
         $dignity = $this->db->table('dignities')->where('id', $dignityId)->get()->getRow();
 
@@ -25,33 +30,81 @@ class ReportService
             throw new \RuntimeException('La elección o la dignidad no existen.');
         }
 
-        $hasData = $this->db->table('candidates')
-                ->where('election_id', $electionId)
-                ->where('dignity_id', $dignityId)
-                ->countAllResults() > 0
-            || $this->db->table('election_results')
-                ->where('election_id', $electionId)
-                ->where('dignity_id', $dignityId)
-                ->countAllResults() > 0;
+        $province = $provinceId
+            ? $this->db->table('provinces')->where('id', $provinceId)->get()->getRow()
+            : null;
+        $canton = $cantonId
+            ? $this->db->table('cantons')->where('id', $cantonId)->get()->getRow()
+            : null;
 
-        if (!$hasData) {
-            throw new \RuntimeException('No hay candidatos ni resultados para la elección y dignidad seleccionadas.');
+        if ($canton && !$province) {
+            $province = $this->db->table('provinces')->where('id', (int)$canton->province_id)->get()->getRow();
+            $provinceId = $province ? (int)$province->id : null;
         }
 
-        $totalJrvs = (int)$this->db->table('polling_stations')
-            ->where('election_id', $electionId)
-            ->countAllResults();
+        $provinceCode = $province->code ?? null;
+        $cantonCode = $canton->code ?? null;
+        $provinceCode = $this->resolveProvinceCode($provinceId ? (int)$provinceId : 0, $provinceCode);
+        $scopeLabel = trim((string)($province->name ?? '') . ' / ' . (string)($canton->name ?? ''), ' /');
+        $isConcejal = in_array($dignity->slug, ['concejal-urbano', 'concejal-rural'], true);
+        $breakdownKey = $canton ? 'parish' : ($province ? 'canton' : 'province');
+        $breakdownLabel = $canton ? 'Parroquia' : ($province ? 'Cantón' : 'Provincia');
 
-        $candidateRows = $this->db->query(
-            "SELECT c.id, c.first_name, c.last_name, c.cedula, c.is_active,
+        $candidateSql = "SELECT c.id, c.first_name, c.last_name, c.cedula, c.is_active, c.canton_id,
                     pp.id AS party_id, pp.name AS party_name,
                     pp.acronym AS party_acronym, pp.list_number, pp.color
              FROM candidates c
              JOIN political_parties pp ON pp.id = c.political_party_id
-             WHERE c.election_id = ? AND c.dignity_id = ?
-             ORDER BY pp.list_number ASC, c.last_name ASC, c.first_name ASC",
-            [$electionId, $dignityId]
-        )->getResult();
+             LEFT JOIN candidate_lists cl ON cl.id = c.candidate_list_id
+             WHERE c.election_id = ? AND c.dignity_id = ?";
+        $candidateParams = [$electionId, $dignityId];
+
+        if ($dignity->slug === 'alcalde') {
+            if ($cantonId) {
+                $candidateSql .= ' AND (c.canton_id = ? OR EXISTS (
+                    SELECT 1 FROM election_results er2
+                    JOIN polling_stations ps2 ON ps2.id = er2.polling_station_id
+                    WHERE er2.candidate_id = c.id
+                      AND er2.election_id = c.election_id
+                      AND er2.dignity_id = c.dignity_id
+                      AND ps2.code_canton = ?
+                ))';
+                $candidateParams[] = $cantonId;
+                $candidateParams[] = $cantonCode;
+            } elseif ($provinceId) {
+                $candidateSql .= ' AND c.canton_id IN (SELECT id FROM cantons WHERE province_id = ?)';
+                $candidateParams[] = $provinceId;
+            }
+        } elseif ($isConcejal) {
+            if ($cantonId) {
+                $candidateSql .= ' AND (c.canton_id = ? OR cl.canton_id = ? OR EXISTS (
+                    SELECT 1 FROM election_results er2
+                    JOIN polling_stations ps2 ON ps2.id = er2.polling_station_id
+                    WHERE er2.candidate_id = c.id
+                      AND er2.election_id = c.election_id
+                      AND er2.dignity_id = c.dignity_id
+                      AND ps2.code_canton = ?
+                ))';
+                $candidateParams[] = $cantonId;
+                $candidateParams[] = $cantonId;
+                $candidateParams[] = $cantonCode;
+            } elseif ($provinceId) {
+                $candidateSql .= ' AND (c.canton_id IN (SELECT id FROM cantons WHERE province_id = ?) OR cl.canton_id IN (SELECT id FROM cantons WHERE province_id = ?))';
+                $candidateParams[] = $provinceId;
+                $candidateParams[] = $provinceId;
+            }
+        }
+
+        $candidateSql .= ' ORDER BY pp.list_number ASC, c.last_name ASC, c.first_name ASC';
+
+        $candidateRows = $this->db->query($candidateSql, $candidateParams)->getResult();
+
+        if (!$candidateRows) {
+            throw new \RuntimeException('No hay candidatos para la elección, dignidad y ámbito seleccionados.');
+        }
+
+        $expectedJrvs = $this->countApplicableJrvs($electionId, $dignityId, $isConcejal, $provinceCode, $cantonCode);
+        $totalJrvs = $expectedJrvs;
 
         $candidates = [];
         $candidateIndex = [];
@@ -64,8 +117,7 @@ class ReportService
             $candidateIndex[(int)$candidate->id] = $candidate;
         }
 
-        $actaRows = $this->db->query(
-            "SELECT um.id AS acta_id, um.status, um.consistency_status,
+        $actaSql = "SELECT um.id AS acta_id, um.status, um.consistency_status,
                     um.consistency_detail, um.notes, um.version,
                     um.created_at, um.updated_at, um.verified_at,
                     ps.id AS station_id, ps.code_province, ps.name_province,
@@ -81,12 +133,45 @@ class ReportService
              LEFT JOIN election_results er
                     ON er.polling_station_id = um.polling_station_id
                    AND er.election_id = um.election_id
-                   AND er.dignity_id = um.dignity_id
-             WHERE um.election_id = ? AND um.dignity_id = ? AND um.is_current = 1
-             ORDER BY ps.name_province, ps.name_canton, ps.name_parish,
-                      ps.name_precinct, ps.numero_junta",
-            [$electionId, $dignityId]
-        )->getResult();
+                   AND er.dignity_id = um.dignity_id";
+        if ($isConcejal) {
+            $actaSql .= " JOIN precincts fpr ON fpr.id = ps.precinct_id
+                         JOIN parishes fpa ON fpa.id = fpr.parish_id
+                         JOIN cantons fca ON fca.id = fpa.canton_id";
+        }
+        $actaSql .= " WHERE um.election_id = ? AND um.dignity_id = ? AND um.is_current = 1";
+        $actaParams = [$electionId, $dignityId];
+        if ($cantonCode) {
+            $actaSql .= ' AND ps.code_canton = ?';
+            $actaParams[] = $cantonCode;
+        } elseif ($provinceCode) {
+            $actaSql .= ' AND ps.code_province = ?';
+            $actaParams[] = $provinceCode;
+        }
+        if ($isConcejal) {
+            $actaSql .= " AND (
+                EXISTS (
+                    SELECT 1
+                    FROM election_circumscription_parishes ecp
+                    JOIN election_circumscriptions ec ON ec.id = ecp.circumscription_id
+                    WHERE ecp.election_id = um.election_id
+                      AND ecp.parish_id = fpr.parish_id
+                      AND ec.dignity_id = um.dignity_id
+                      AND ec.is_active = 1
+                )
+                OR NOT EXISTS (
+                    SELECT 1
+                    FROM election_circumscriptions ec2
+                    WHERE ec2.election_id = um.election_id
+                      AND ec2.canton_id = fca.id
+                      AND ec2.is_active = 1
+                )
+            )";
+        }
+        $actaSql .= ' ORDER BY ps.name_province, ps.name_canton, ps.name_parish,
+                      ps.name_precinct, ps.numero_junta';
+
+        $actaRows = $this->db->query($actaSql, $actaParams)->getResult();
 
         $actasById = [];
         foreach ($actaRows as $row) {
@@ -242,19 +327,26 @@ class ReportService
         $withActaJrvs = count($jrvsWithActa);
         $withoutActaJrvs = max(0, $totalJrvs - $withActaJrvs);
 
-        $resultsWithoutActaRow = $this->db->query(
-            "SELECT COUNT(DISTINCT er.polling_station_id) AS total
+        $resultsWithoutActaSql = "SELECT COUNT(DISTINCT er.polling_station_id) AS total
              FROM election_results er
-             WHERE er.election_id = ? AND er.dignity_id = ?
-               AND NOT EXISTS (
-                   SELECT 1 FROM uploaded_minutes um
-                   WHERE um.polling_station_id = er.polling_station_id
-                     AND um.election_id = er.election_id
-                     AND um.dignity_id = er.dignity_id
-                     AND um.is_current = 1
-               )",
-            [$electionId, $dignityId]
-        )->getRow();
+             JOIN polling_stations ps ON ps.id = er.polling_station_id
+             WHERE er.election_id = ? AND er.dignity_id = ?";
+        $resultsWithoutActaParams = [$electionId, $dignityId];
+        if ($cantonCode) {
+            $resultsWithoutActaSql .= ' AND ps.code_canton = ?';
+            $resultsWithoutActaParams[] = $cantonCode;
+        } elseif ($provinceCode) {
+            $resultsWithoutActaSql .= ' AND ps.code_province = ?';
+            $resultsWithoutActaParams[] = $provinceCode;
+        }
+        $resultsWithoutActaSql .= " AND NOT EXISTS (
+               SELECT 1 FROM uploaded_minutes um
+               WHERE um.polling_station_id = er.polling_station_id
+                 AND um.election_id = er.election_id
+                 AND um.dignity_id = er.dignity_id
+                 AND um.is_current = 1
+           )";
+        $resultsWithoutActaRow = $this->db->query($resultsWithoutActaSql, $resultsWithoutActaParams)->getRow();
         $resultsWithoutActa = (int)($resultsWithoutActaRow->total ?? 0);
 
         $coverage = $totalJrvs > 0 ? round(($uploadedActas / $totalJrvs) * 100, 2) : 0;
@@ -263,8 +355,16 @@ class ReportService
         $abstentionPct = $totalRegistered > 0 ? round(($abstention / $totalRegistered) * 100, 2) : 0;
         $difference = $totalCast - $totalVoters;
 
-        $provinces = $this->buildProvinces($electionId, $actas);
-        $inconsistencySummary = $this->buildInconsistencySummary($provinces, $inconsistentList);
+        $provinces = $this->buildBreakdown(
+            $electionId,
+            $dignityId,
+            $isConcejal,
+            $provinceCode,
+            $cantonCode,
+            $breakdownKey,
+            $actas
+        );
+        $inconsistencySummary = $this->buildInconsistencySummary($provinces, $inconsistentList, $breakdownKey);
         $notes = $this->buildNotes([
             'coverage' => $coverage,
             'verified' => $verifiedActas,
@@ -283,6 +383,10 @@ class ReportService
             'dignity' => $dignity,
             'generated_at' => date('d/m/Y H:i:s'),
             'generated_by' => $generatedBy !== '' ? $generatedBy : 'N/D',
+            'scope_label' => $scopeLabel,
+            'breakdown_label' => $breakdownLabel,
+            'province' => $province,
+            'canton' => $canton,
             'preliminary' => $coverage < 100
                 || $uploadedActas > $totalJrvs
                 || $verifiedActas < $uploadedActas
@@ -325,55 +429,167 @@ class ReportService
         ];
     }
 
-    private function buildProvinces(int $electionId, array $actas): array
+    private function resolveProvinceCode(int $provinceId, ?string $provinceCode): ?string
     {
-        $rows = $this->db->table('polling_stations')
-            ->select('code_province, name_province, COUNT(*) AS total_jrvs', false)
-            ->where('election_id', $electionId)
-            ->groupBy('code_province, name_province')
-            ->orderBy('name_province', 'ASC')
-            ->get()
-            ->getResult();
+        if (!$provinceId || !$provinceCode) {
+            return $provinceCode;
+        }
 
+        $row = $this->db->query(
+            'SELECT ps.code_province AS code, COUNT(*) AS total
+             FROM polling_stations ps
+             JOIN cantons ca ON ca.code = ps.code_canton
+             WHERE ca.province_id = ? AND ps.code_province = ?
+             GROUP BY ps.code_province
+             ORDER BY total DESC
+             LIMIT 1',
+            [$provinceId, $provinceCode]
+        )->getRow();
+        if ($row) {
+            return (string)$row->code;
+        }
+
+        $row = $this->db->query(
+            'SELECT ps.code_province AS code, COUNT(*) AS total
+             FROM polling_stations ps
+             JOIN cantons ca ON ca.code = ps.code_canton
+             WHERE ca.province_id = ?
+             GROUP BY ps.code_province
+             ORDER BY total DESC
+             LIMIT 1',
+            [$provinceId]
+        )->getRow();
+
+        return $row ? (string)$row->code : $provinceCode;
+    }
+
+    private function countApplicableJrvs(
+        int $electionId,
+        int $dignityId,
+        bool $isConcejal,
+        ?string $provinceCode,
+        ?string $cantonCode
+    ): int {
+        $sql = 'SELECT COUNT(*) AS total FROM polling_stations ps';
+        if ($isConcejal) {
+            $sql .= ' JOIN precincts pr ON pr.id = ps.precinct_id
+                      JOIN parishes pa ON pa.id = pr.parish_id
+                      JOIN cantons ca ON ca.id = pa.canton_id';
+        }
+        $sql .= ' WHERE ps.election_id = ?';
+        $params = [$electionId];
+
+        if ($cantonCode) {
+            $sql .= ' AND ps.code_canton = ?';
+            $params[] = $cantonCode;
+        } elseif ($provinceCode) {
+            $sql .= ' AND ps.code_province = ?';
+            $params[] = $provinceCode;
+        }
+        if ($isConcejal) {
+            $sql .= " AND (
+                EXISTS (
+                    SELECT 1
+                    FROM election_circumscription_parishes ecp
+                    JOIN election_circumscriptions ec ON ec.id = ecp.circumscription_id
+                    WHERE ecp.election_id = ps.election_id
+                      AND ecp.parish_id = pr.parish_id
+                      AND ec.dignity_id = ?
+                      AND ec.is_active = 1
+                )
+                OR NOT EXISTS (
+                    SELECT 1
+                    FROM election_circumscriptions ec2
+                    WHERE ec2.election_id = ps.election_id
+                      AND ec2.canton_id = ca.id
+                      AND ec2.is_active = 1
+                )
+            )";
+            $params[] = $dignityId;
+        }
+
+        $row = $this->db->query($sql, $params)->getRow();
+
+        return (int)($row->total ?? 0);
+    }
+
+    private function buildBreakdown(
+        int $electionId,
+        int $dignityId,
+        bool $isConcejal,
+        ?string $provinceCode,
+        ?string $cantonCode,
+        string $breakdownKey,
+        array $actas
+    ): array {
+        $groupField = $breakdownKey === 'parish'
+            ? 'ps.name_parish'
+            : ($breakdownKey === 'canton' ? 'ps.name_canton' : 'ps.name_province');
+        $groupCode = $breakdownKey === 'parish'
+            ? 'ps.code_parish'
+            : ($breakdownKey === 'canton' ? 'ps.code_canton' : 'ps.code_province');
+
+        $sql = "SELECT {$groupCode} AS code_group, {$groupField} AS name_group, COUNT(*) AS total_jrvs
+                FROM polling_stations ps";
+        if ($isConcejal) {
+            $sql .= ' JOIN precincts pr ON pr.id = ps.precinct_id
+                      JOIN parishes pa ON pa.id = pr.parish_id
+                      JOIN cantons ca ON ca.id = pa.canton_id';
+        }
+        $sql .= ' WHERE ps.election_id = ?';
+        $params = [$electionId];
+
+        if ($cantonCode) {
+            $sql .= ' AND ps.code_canton = ?';
+            $params[] = $cantonCode;
+        } elseif ($provinceCode) {
+            $sql .= ' AND ps.code_province = ?';
+            $params[] = $provinceCode;
+        }
+        if ($isConcejal) {
+            $sql .= " AND (
+                EXISTS (
+                    SELECT 1
+                    FROM election_circumscription_parishes ecp
+                    JOIN election_circumscriptions ec ON ec.id = ecp.circumscription_id
+                    WHERE ecp.election_id = ps.election_id
+                      AND ecp.parish_id = pr.parish_id
+                      AND ec.dignity_id = ?
+                      AND ec.is_active = 1
+                )
+                OR NOT EXISTS (
+                    SELECT 1
+                    FROM election_circumscriptions ec2
+                    WHERE ec2.election_id = ps.election_id
+                      AND ec2.canton_id = ca.id
+                      AND ec2.is_active = 1
+                )
+            )";
+            $params[] = $dignityId;
+        }
+
+        $sql .= " GROUP BY {$groupCode}, {$groupField} ORDER BY {$groupField} ASC";
+
+        $rows = $this->db->query($sql, $params)->getResult();
         $provinces = [];
         foreach ($rows as $row) {
-            $provinces[(string)$row->code_province] = (object)[
-                'code_province' => $row->code_province,
-                'name_province' => $row->name_province,
-                'total_jrvs' => (int)$row->total_jrvs,
-                'uploaded_actas' => 0,
-                'actas_with_results' => 0,
-                'valid_votes' => 0,
-                'blank_votes' => 0,
-                'null_votes' => 0,
-                'total_voters' => 0,
-                'registered_voters' => 0,
-                'inconsistent_actas' => 0,
-                'actas_without_electors' => 0,
-                'coverage' => 0,
-                'participation' => 0,
-            ];
+            $provinces[(string)$row->code_group] = $this->emptyBreakdownGroup(
+                (string)$row->code_group,
+                (string)$row->name_group,
+                (int)$row->total_jrvs
+            );
         }
 
         foreach ($actas as $acta) {
-            $key = (string)$acta->code_province;
+            $key = $breakdownKey === 'parish'
+                ? (string)$acta->code_parish
+                : ($breakdownKey === 'canton' ? (string)$acta->code_canton : (string)$acta->code_province);
+            $name = $breakdownKey === 'parish'
+                ? $acta->name_parish
+                : ($breakdownKey === 'canton' ? $acta->name_canton : $acta->name_province);
+
             if (!isset($provinces[$key])) {
-                $provinces[$key] = (object)[
-                    'code_province' => $acta->code_province,
-                    'name_province' => $acta->name_province ?? 'N/D',
-                    'total_jrvs' => 0,
-                    'uploaded_actas' => 0,
-                    'actas_with_results' => 0,
-                    'valid_votes' => 0,
-                    'blank_votes' => 0,
-                    'null_votes' => 0,
-                    'total_voters' => 0,
-                    'registered_voters' => 0,
-                    'inconsistent_actas' => 0,
-                    'actas_without_electors' => 0,
-                    'coverage' => 0,
-                    'participation' => 0,
-                ];
+                $provinces[$key] = $this->emptyBreakdownGroup($key, (string)($name ?? 'N/D'), 0);
             }
 
             $province = $provinces[$key];
@@ -412,7 +628,27 @@ class ReportService
         return $provinces;
     }
 
-    private function buildInconsistencySummary(array $provinces, array $inconsistentList): array
+    private function emptyBreakdownGroup(string $code, string $name, int $totalJrvs): object
+    {
+        return (object)[
+            'code_province' => $code,
+            'name_province' => $name,
+            'total_jrvs' => $totalJrvs,
+            'uploaded_actas' => 0,
+            'actas_with_results' => 0,
+            'valid_votes' => 0,
+            'blank_votes' => 0,
+            'null_votes' => 0,
+            'total_voters' => 0,
+            'registered_voters' => 0,
+            'inconsistent_actas' => 0,
+            'actas_without_electors' => 0,
+            'coverage' => 0,
+            'participation' => 0,
+        ];
+    }
+
+    private function buildInconsistencySummary(array $provinces, array $inconsistentList, string $breakdownKey): array
     {
         $byProvince = [];
         foreach ($provinces as $province) {
@@ -429,11 +665,17 @@ class ReportService
         $novelty = 0;
 
         foreach ($inconsistentList as $acta) {
-            $key = (string)$acta->code_province;
+            $key = $breakdownKey === 'parish'
+                ? (string)$acta->code_parish
+                : ($breakdownKey === 'canton' ? (string)$acta->code_canton : (string)$acta->code_province);
+            $name = $breakdownKey === 'parish'
+                ? $acta->name_parish
+                : ($breakdownKey === 'canton' ? $acta->name_canton : $acta->name_province);
+
             if (!isset($byProvince[$key])) {
                 $byProvince[$key] = (object)[
-                    'code_province' => $acta->code_province,
-                    'name_province' => $acta->name_province ?? 'N/D',
+                    'code_province' => $key,
+                    'name_province' => $name ?? 'N/D',
                     'error' => 0,
                     'novelty' => 0,
                     'total' => 0,

@@ -50,7 +50,9 @@ class ReportExcel
         $sheet->getStyle('A1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
 
         $sheet->mergeCells('A2:D2');
-        $this->text($sheet, 'A2', 'Elección: ' . ($report['election']->name ?? 'N/D') . ' | Dignidad: ' . ($report['dignity']->name ?? 'N/D'));
+        $this->text($sheet, 'A2', 'Elección: ' . ($report['election']->name ?? 'N/D')
+            . ' | Dignidad: ' . ($report['dignity']->name ?? 'N/D')
+            . (!empty($report['scope_label']) ? ' | Ámbito: ' . $report['scope_label'] : ''));
         $sheet->getStyle('A2')->getFont()->setItalic(true)->getColor()->setARGB('FF555555');
         $sheet->getStyle('A2')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
 
@@ -117,6 +119,30 @@ class ReportExcel
             '@',
             $winner ? number_format($winner->total_votes, 0, ',', '.') . ' votos (' . number_format($winner->pct_valid, 2, ',', '.') . '%)' : ''
         );
+
+        $row++;
+        $this->section($sheet, 'A' . $row . ':D' . $row, 'VOTOS POR CANDIDATO');
+        $row++;
+
+        $sheet->setCellValue('A' . $row, 'Lista');
+        $sheet->mergeCells('B' . $row . ':C' . $row);
+        $sheet->setCellValue('B' . $row, 'Candidato');
+        $sheet->setCellValue('D' . $row, '% de votos');
+        $this->headerStyle($sheet, 'A' . $row . ':D' . $row);
+        $row++;
+
+        $boxStart = $row;
+        foreach ($report['results'] as $result) {
+            $this->text($sheet, 'A' . $row, $result->list_number ?: 'N/D');
+            $sheet->mergeCells('B' . $row . ':C' . $row);
+            $this->text($sheet, 'B' . $row, $result->full_name);
+            $sheet->setCellValue('D' . $row, $result->pct_valid / 100);
+            $sheet->getStyle('D' . $row)->getNumberFormat()->setFormatCode('0.00%');
+            $row++;
+        }
+        if ($row > $boxStart) {
+            $this->tableBorders($sheet, 'A' . $boxStart . ':D' . ($row - 1));
+        }
 
         $row++;
         $this->section($sheet, 'A' . $row . ':D' . $row, 'OBSERVACIONES');
@@ -255,8 +281,10 @@ class ReportExcel
 
     private function provincesSheet(Worksheet $sheet, array $report): void
     {
-        $sheet->setTitle('Provincias');
-        $headers = ['Provincia', 'JRV', 'Actas subidas', 'Cobertura', 'Actas con resultados', 'Válidos', 'Nulos', 'Blancos', 'Sufragantes', 'Electores', 'Participación', 'Inconsistencias'];
+        $label = $report['breakdown_label'] ?? 'Provincia';
+        $sheetName = $label === 'Parroquia' ? 'Parroquias' : ($label === 'Cantón' ? 'Cantones' : 'Provincias');
+        $sheet->setTitle($sheetName);
+        $headers = [$label, 'JRV', 'Actas subidas', 'Cobertura', 'Actas con resultados', 'Válidos', 'Nulos', 'Blancos', 'Sufragantes', 'Electores', 'Participación', 'Inconsistencias'];
         $this->writeHeader($sheet, $headers);
 
         $row = 2;

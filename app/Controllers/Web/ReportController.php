@@ -36,11 +36,55 @@ class ReportController extends BaseWebController
             $dignityId = 0;
         }
 
+        $provinces = model('App\Models\ProvinceModel')
+            ->where('is_active', 1)
+            ->orderBy('name', 'ASC')
+            ->findAll();
+        $provinceId = (int)($this->request->getGet('province_id') ?? 0);
+        $validProvinceIds = array_map(static fn($province) => (int)$province->id, $provinces);
+        if ($provinceId && !in_array($provinceId, $validProvinceIds, true)) {
+            $provinceId = 0;
+        }
+
+        $cantons = $provinceId
+            ? model('App\Models\CantonModel')
+                ->where('province_id', $provinceId)
+                ->where('is_active', 1)
+                ->orderBy('name', 'ASC')
+                ->findAll()
+            : [];
+        $cantonId = (int)($this->request->getGet('canton_id') ?? 0);
+        $validCantonIds = array_map(static fn($canton) => (int)$canton->id, $cantons);
+        if ($cantonId && !in_array($cantonId, $validCantonIds, true)) {
+            $cantonId = 0;
+        }
+
+        $selectedProvince = null;
+        foreach ($provinces as $province) {
+            if ((int)$province->id === $provinceId) {
+                $selectedProvince = $province;
+                break;
+            }
+        }
+        $selectedCanton = null;
+        foreach ($cantons as $canton) {
+            if ((int)$canton->id === $cantonId) {
+                $selectedCanton = $canton;
+                break;
+            }
+        }
+
         return $this->render('reports/index', compact(
             'elections',
             'dignities',
             'electionId',
-            'dignityId'
+            'dignityId',
+            'provinces',
+            'provinceId',
+            'cantons',
+            'cantonId',
+            'selectedProvince',
+            'selectedCanton'
         ), 'Reportes');
     }
 
@@ -49,13 +93,20 @@ class ReportController extends BaseWebController
         $redirect = $this->requirePermission('reports.export_pdf');
         if ($redirect) return $redirect;
 
-        [$electionId, $dignityId] = $this->reportIds();
-        if (!$electionId || !$dignityId) {
-            return redirect()->to(base_url('reports'))->with('error', 'Seleccione una elección y una dignidad.');
+        $scope = $this->reportScope();
+        if ($scope['error'] !== null) {
+            return redirect()->to(base_url('reports') . '?' . http_build_query($this->request->getGet()))
+                ->with('error', $scope['error']);
         }
 
         try {
-            $report = (new ReportService())->build($electionId, $dignityId, $this->currentUserName());
+            $report = (new ReportService())->build(
+                $scope['electionId'],
+                $scope['dignityId'],
+                $scope['provinceId'],
+                $scope['cantonId'],
+                $this->currentUserName()
+            );
             $html = view('reports/results_pdf', ['report' => $report]);
 
             $options = new Options();
@@ -80,13 +131,20 @@ class ReportController extends BaseWebController
         $redirect = $this->requirePermission('reports.export_excel');
         if ($redirect) return $redirect;
 
-        [$electionId, $dignityId] = $this->reportIds();
-        if (!$electionId || !$dignityId) {
-            return redirect()->to(base_url('reports'))->with('error', 'Seleccione una elección y una dignidad.');
+        $scope = $this->reportScope();
+        if ($scope['error'] !== null) {
+            return redirect()->to(base_url('reports') . '?' . http_build_query($this->request->getGet()))
+                ->with('error', $scope['error']);
         }
 
         try {
-            $report = (new ReportService())->build($electionId, $dignityId, $this->currentUserName());
+            $report = (new ReportService())->build(
+                $scope['electionId'],
+                $scope['dignityId'],
+                $scope['provinceId'],
+                $scope['cantonId'],
+                $this->currentUserName()
+            );
             $spreadsheet = (new ReportExcel())->build($report);
 
             header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -151,11 +209,59 @@ class ReportController extends BaseWebController
         exit;
     }
 
-    private function reportIds(): array
+    private function reportScope(): array
     {
+        $electionId = (int)($this->request->getGet('election_id') ?? 0);
+        $dignityId = (int)($this->request->getGet('dignity_id') ?? 0);
+        $provinceId = (int)($this->request->getGet('province_id') ?? 0);
+        $cantonId = (int)($this->request->getGet('canton_id') ?? 0);
+
+        $error = static fn(string $message) => [
+            'error' => $message,
+            'electionId' => $electionId,
+            'dignityId' => $dignityId,
+            'provinceId' => null,
+            'cantonId' => null,
+        ];
+
+        if (!$electionId || !$dignityId) {
+            return $error('Seleccione una elección y una dignidad.');
+        }
+
+        $dignity = model('App\Models\DignityModel')->find($dignityId);
+        if (!$dignity) {
+            return $error('La dignidad seleccionada no existe.');
+        }
+
+        $province = $provinceId ? model('App\Models\ProvinceModel')->find($provinceId) : null;
+        $canton = $cantonId ? model('App\Models\CantonModel')->find($cantonId) : null;
+
+        if ($canton && !$province) {
+            $province = model('App\Models\ProvinceModel')->find((int)$canton->province_id);
+            $provinceId = $province ? (int)$province->id : 0;
+        }
+        if ($province && $canton && (int)$canton->province_id !== (int)$province->id) {
+            $canton = null;
+            $cantonId = 0;
+        }
+
+        $slug = $dignity->slug;
+        if ($slug === 'alcalde' && !$canton) {
+            return $error('Seleccione el cantón para el reporte de Alcalde.');
+        }
+        if (in_array($slug, ['concejal-urbano', 'concejal-rural'], true) && !$canton) {
+            return $error('Seleccione el cantón para el reporte de Concejales.');
+        }
+        if ($slug === 'prefecto' && !$province) {
+            return $error('Seleccione la provincia para el reporte de Prefecto.');
+        }
+
         return [
-            (int)($this->request->getGet('election_id') ?? 0),
-            (int)($this->request->getGet('dignity_id') ?? 0),
+            'error' => null,
+            'electionId' => $electionId,
+            'dignityId' => $dignityId,
+            'provinceId' => $provinceId ?: null,
+            'cantonId' => $cantonId ?: null,
         ];
     }
 

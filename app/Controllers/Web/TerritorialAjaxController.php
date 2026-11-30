@@ -392,7 +392,7 @@ class TerritorialAjaxController extends BaseWebController
         if (!$provinceCode) return $this->response->setJSON([]);
         $electionId = $this->request->getVar('election_id');
         $db = \Config\Database::connect();
-        $sql = 'SELECT DISTINCT c.code, c.name FROM cantons c JOIN polling_stations ps ON ps.code_canton = c.code WHERE ps.code_province = ?';
+        $sql = 'SELECT DISTINCT c.id, c.code, c.name FROM cantons c JOIN polling_stations ps ON ps.code_canton = c.code WHERE ps.code_province = ?';
         $params = [(int)$provinceCode];
         if ($electionId) { $sql .= ' AND ps.election_id = ?'; $params[] = $electionId; }
         $sql .= ' ORDER BY c.name';

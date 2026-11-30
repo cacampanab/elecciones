@@ -29,7 +29,7 @@
             if (in_array($code, $seen)) continue;
             $seen[] = $code;
           ?>
-          <option value="<?= $code ?>"><?= esc($p->name) ?></option>
+          <option value="<?= $code ?>" data-id="<?= (int)$p->id ?>"><?= esc($p->name) ?></option>
           <?php endforeach; ?>
         </select>
       </div>
@@ -79,7 +79,7 @@ async function loadCantons() {
   const r = await fetch('<?= base_url('ajax/cantons-by-province') ?>?province_code=' + pc);
   const d = await r.json();
   sel.innerHTML = '<option value="">Seleccione cantón...</option>';
-  d.forEach(c => { sel.innerHTML += '<option value="'+c.code+'">'+c.name+'</option>'; });
+  d.forEach(c => { sel.innerHTML += '<option value="'+c.code+'" data-id="'+c.id+'">'+c.name+'</option>'; });
   sel.disabled = false;
 }
 
@@ -154,54 +154,78 @@ async function loadResults() {
   if (params.toString()) url += '?' + params.toString();
   const r = await fetch(url); const json = await r.json();
   const data = json.results || [];
+  const provinceId = document.getElementById('fProvince').selectedOptions[0]?.dataset.id || '';
+  const cantonId = document.getElementById('fCanton').selectedOptions[0]?.dataset.id || '';
   let html = '<div class="card mt-3"><div class="card-header d-flex justify-content-between align-items-center">';
   html += '<span><strong>Resultados</strong></span>';
-  html += '<button class="btn btn-sm btn-success" onclick="window.open(\'<?= base_url('reports/export-pdf') ?>?election_id='+eid+'&dignity_id='+did+'\',\'_blank\')"><i class="bi bi-file-pdf me-1"></i> PDF</button></div></div>';
-  html += '<div class="card-body p-0"><table class="table table-hover mb-0"><thead class="table-light"><tr>';
-  html += '<th>#</th><th>Candidato</th><th>Partido</th><th>Votos</th>';
+  html += '<button class="btn btn-sm btn-success" onclick="window.open(\'<?= base_url('reports/export-pdf') ?>?election_id='+eid+'&dignity_id='+did+(provinceId?'&province_id='+provinceId:'')+(cantonId?'&canton_id='+cantonId:'')+'\',\'_blank\')"><i class="bi bi-file-pdf me-1"></i> PDF</button></div></div>';
+  html += '<div class="card-body p-0"><div class="table-responsive"><table class="table table-hover mb-0"><thead class="table-light"><tr>';
+  html += '<th>#</th><th>Candidato</th><th>Partido</th><th class="text-end">Votos</th><th class="text-end" style="min-width:150px">Porcentaje</th>';
   html += '</tr></thead><tbody>';
-  let i = 1, total = 0;
+
+  let total = 0;
+  data.forEach(c => { total += parseInt(c.total_votes || c.votes || 0, 10); });
+
+  const numberFormat = new Intl.NumberFormat('es-EC');
+  const pctFormat = value => value.toLocaleString('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
+
+  let i = 1;
   data.forEach(c => {
+    const votes = parseInt(c.total_votes || c.votes || 0, 10);
+    const pct = total > 0 ? (votes / total) * 100 : 0;
+    const width = Math.max(0, Math.min(100, pct));
     html += '<tr><td>'+(i++)+'</td><td><strong>'+c.first_name+' '+c.last_name+'</strong></td>';
     html += '<td><span class="badge bg-dark">'+(c.party_acronym||'')+'</span> '+(c.party_name||'')+'</td>';
-    html += '<td class="fw-bold fs-5">'+new Intl.NumberFormat('es-EC').format(c.total_votes || c.votes || 0)+'</td></tr>';
-    total += parseInt(c.total_votes || c.votes || 0);
+    html += '<td class="text-end fw-bold">'+numberFormat.format(votes)+'</td>';
+    html += '<td class="text-end"><strong>'+pctFormat(pct)+'</strong><div class="progress mt-1" style="height:6px"><div class="progress-bar" style="width:'+width+'%;background:'+(c.color||'#0d6efd')+'"></div></div></td></tr>';
   });
+
   if (json.total_voters > 0) {
-    html += '<tr class="table-info"><td colspan="4" class="text-center fw-bold py-2">';
-    html += '<span class="me-4"><i class="bi bi-file-text me-1"></i>Blancos: <strong>'+ (json.total_blank||0) +'</strong></span>';
-    html += '<span class="me-4"><i class="bi bi-file-x me-1"></i>Nulos: <strong>'+ (json.total_null||0) +'</strong></span>';
-    html += '<span><i class="bi bi-people me-1"></i>Sufragantes: <strong>'+ (json.total_voters||0) +'</strong></span>';
+    const blank = parseInt(json.total_blank || 0, 10);
+    const nulls = parseInt(json.total_null || 0, 10);
+    const cast = total + blank + nulls;
+    const blankPct = cast > 0 ? (blank / cast) * 100 : 0;
+    const nullPct = cast > 0 ? (nulls / cast) * 100 : 0;
+    html += '<tr class="table-info"><td colspan="5" class="text-center fw-bold py-2">';
+    html += '<span class="me-4"><i class="bi bi-file-text me-1"></i>Blancos: <strong>'+numberFormat.format(blank)+'</strong> ('+pctFormat(blankPct)+')</span>';
+    html += '<span class="me-4"><i class="bi bi-file-x me-1"></i>Nulos: <strong>'+numberFormat.format(nulls)+'</strong> ('+pctFormat(nullPct)+')</span>';
+    html += '<span><i class="bi bi-people me-1"></i>Sufragantes: <strong>'+numberFormat.format(parseInt(json.total_voters||0,10))+'</strong></span>';
     html += '</td></tr>';
   }
-  html += '<tr class="table-primary fw-bold"><td colspan="3">Total Votos Válidos</td><td>'+new Intl.NumberFormat('es-EC').format(total)+'</td></tr>';
-  html += '</tbody></table></div></div>';
+
+  html += '<tr class="table-primary fw-bold"><td colspan="3">Total Votos Válidos</td><td class="text-end">'+numberFormat.format(total)+'</td><td class="text-end">'+(total > 0 ? '100,00%' : '0,00%')+'</td></tr>';
+  html += '</tbody></table></div></div></div>';
+
   if (data.length) {
-    var labels = [], values = [], colors = [];
+    const labels = [], values = [], colors = [];
     data.forEach(c => {
       labels.push((c.first_name||'').split(' ')[0] + ' ' + (c.last_name||'').split(' ')[0]);
-      values.push(parseInt(c.total_votes || c.votes || 0));
+      values.push(parseInt(c.total_votes || c.votes || 0, 10));
       colors.push(c.color || '#0d6efd');
     });
-    html += '<div class="card mt-2"><div class="card-header"><i class="bi bi-bar-chart-fill me-2"></i>Distribución de Votos</div><div class="card-body"><canvas id="resultsChart" height="220"></canvas></div></div>';
+    const percentages = values.map(value => total > 0 ? (value / total) * 100 : 0);
+    const chartHeight = Math.min(420, Math.max(200, data.length * 42));
+    html += '<div class="card mt-2"><div class="card-header"><i class="bi bi-bar-chart-fill me-2"></i>Distribución de Votos (%)</div><div class="card-body" style="position:relative;height:'+chartHeight+'px"><canvas id="resultsChart"></canvas></div></div>';
     document.getElementById('resultsContainer').innerHTML = html;
     if (window.myChart) window.myChart.destroy();
-    var ctx = document.getElementById('resultsChart').getContext('2d');
-    var gradColors = colors.map(c => { var g = ctx.createLinearGradient(0,0,0,200); g.addColorStop(0,c); g.addColorStop(1,c+'88'); return g; });
+    const ctx = document.getElementById('resultsChart').getContext('2d');
     window.myChart = new Chart(ctx, {
       type: 'bar',
-      data: { labels: labels, datasets: [{ label: 'Votos', data: values, backgroundColor: gradColors, borderColor: colors, borderWidth: 2, borderRadius: 4 }] },
+      data: { labels: labels, datasets: [{ label: '% de votos válidos', data: percentages, backgroundColor: colors, borderColor: colors, borderWidth: 1, borderRadius: 4 }] },
       options: {
-        responsive: true, animation: { duration: 800, easing: 'easeOutQuart' },
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 800, easing: 'easeOutQuart' },
         plugins: {
           legend: { display: false },
-          tooltip: { callbacks: { label: function(c) { return c.raw + ' votos'; } } }
+          tooltip: { callbacks: { label: function(c) { return c.raw.toLocaleString('es-EC',{minimumFractionDigits:2,maximumFractionDigits:2}) + '% (' + numberFormat.format(values[c.dataIndex] || 0) + ' votos)'; } } }
         },
         scales: {
-          y: { beginAtZero: true, ticks: { stepSize: 1, font: { size: 11 } }, grid: { color: '#e9ecef' } },
-          x: { ticks: { font: { size: 11, weight: 'bold' } }, grid: { display: false } }
+          x: { beginAtZero: true, max: 100, ticks: { callback: value => value + '%', font: { size: 10 } }, grid: { color: '#e9ecef' } },
+          y: { ticks: { font: { size: 10, weight: 'bold' } }, grid: { display: false } }
         },
-        layout: { padding: { top: 10 } }
+        layout: { padding: { top: 5 } }
       }
     });
   } else {
