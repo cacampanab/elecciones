@@ -198,36 +198,63 @@
   </div>
   <div class="card-body">
     <div class="row g-3">
-      <?php foreach ($resultsByDignity as $rd): $top = $rd['results'][0] ?? null; $totalV = (int)$rd['total_votes']; $coverage = $stats['total_jrvs'] > 0 ? round(($rd['with_results'] / $stats['total_jrvs']) * 100, 2) : 0; ?>
+      <?php foreach ($resultsByDignity as $rd): $totalV = (int)$rd['total_votes']; $coverage = $stats['total_jrvs'] > 0 ? round(($rd['with_results'] / $stats['total_jrvs']) * 100, 2) : 0; ?>
         <div class="col-md-6 col-xl-4">
           <div class="card border h-100">
-            <div class="card-body">
+            <div class="card-body d-flex flex-column">
               <div class="d-flex justify-content-between align-items-start mb-2">
                 <h6 class="fw-bold text-primary mb-0"><?= esc($rd['dignity']->name) ?></h6>
                 <?php if ($rd['errors'] > 0): ?>
                   <span class="badge bg-danger"><?= number_format($rd['errors']) ?> con inconsistencia</span>
                 <?php endif; ?>
               </div>
-              <?php if ($top): ?>
-                <div class="fs-3 fw-bold" style="color:<?= esc($top->color ?: '#0d6efd') ?>"><?= number_format((int)$top->total_votes) ?></div>
-                <div class="small"><?= esc(trim(($top->first_name ?? '') . ' ' . ($top->last_name ?? ''))) ?></div>
-                <div class="mb-2"><span class="badge bg-dark"><?= esc($top->party_acronym ?? '') ?></span></div>
-                <div class="progress mb-2" style="height:5px">
-                  <?php foreach ($rd['results'] as $result): $pct = $totalV > 0 ? round(((int)$result->total_votes / $totalV) * 100) : 0; ?>
-                    <div class="progress-bar" style="width:<?= $pct ?>%;background:<?= esc($result->color ?: '#0d6efd') ?>" title="<?= esc(trim(($result->first_name ?? '') . ' ' . ($result->last_name ?? ''))) ?>: <?= $pct ?>%"></div>
+              <?php if (!empty($rd['results'])): ?>
+                <div>
+                  <?php foreach ($rd['results'] as $index => $result):
+                    $pct = $totalV > 0 ? ((int)$result->total_votes / $totalV) * 100 : 0;
+                    $color = $result->color ?: '#0d6efd';
+                    $name = trim(($result->first_name ?? '') . ' ' . ($result->last_name ?? ''));
+                    $acronym = (string)($result->party_acronym ?: mb_substr((string)($result->party_name ?? ''), 0, 4));
+                    $isTop = $index === 0;
+                  ?>
+                    <div class="d-flex align-items-center gap-2 py-2 <?= $index < count($rd['results']) - 1 ? 'border-bottom' : '' ?>">
+                      <span class="badge rounded-pill <?= $isTop ? 'bg-warning text-dark' : 'bg-light text-muted' ?>" style="min-width:26px"><?= $index + 1 ?></span>
+                      <?php if (!empty($result->party_logo)): ?>
+                        <img src="<?= base_url($result->party_logo) ?>" alt="<?= esc($acronym, 'attr') ?>" class="rounded-3 border bg-white p-1 flex-shrink-0" style="width:34px;height:34px;object-fit:contain">
+                      <?php else: ?>
+                        <div class="rounded-3 d-flex align-items-center justify-content-center text-white fw-bold flex-shrink-0" style="width:34px;height:34px;background:<?= esc($color, 'attr') ?>;font-size:.65rem"><?= esc(mb_strtoupper($acronym)) ?></div>
+                      <?php endif; ?>
+                      <div class="flex-grow-1 min-w-0">
+                        <div class="d-flex justify-content-between gap-2">
+                          <div class="min-w-0">
+                            <div class="fw-semibold text-truncate" title="<?= esc($name, 'attr') ?>"><?= esc($name) ?></div>
+                            <div class="small text-muted text-truncate"><?= esc($result->party_name ?? '') ?><?= !empty($result->list_number) ? ' · Lista ' . esc($result->list_number) : '' ?></div>
+                          </div>
+                          <div class="text-end flex-shrink-0">
+                            <div class="fw-bold" style="color:<?= esc($color, 'attr') ?>"><?= number_format($pct, 2, ',', '.') ?>%</div>
+                            <div class="small text-muted"><?= number_format((int)$result->total_votes) ?> votos</div>
+                          </div>
+                        </div>
+                        <div class="progress mt-1" style="height:5px">
+                          <div class="progress-bar" style="width:<?= min(100, max(0, $pct)) ?>%;background:<?= esc($color, 'attr') ?>"></div>
+                        </div>
+                      </div>
+                    </div>
                   <?php endforeach; ?>
                 </div>
-                <div class="small text-muted mb-3"><?= count($rd['results']) ?> candidatos · <?= number_format($totalV) ?> votos de candidatos</div>
+                <div class="small text-muted mt-2 mb-2"><?= count($rd['results']) ?> candidatos · <?= number_format($totalV) ?> votos de candidatos</div>
               <?php else: ?>
                 <div class="text-muted small mb-3">Sin resultados cargados.</div>
               <?php endif; ?>
-              <div class="d-flex justify-content-between small">
-                <span class="text-muted">Cobertura</span>
-                <strong><?= number_format($rd['with_results']) ?>/<?= number_format($stats['total_jrvs']) ?> JRV (<?= number_format($coverage, 2) ?>%)</strong>
-              </div>
-              <div class="d-flex justify-content-between small">
-                <span class="text-muted">Actas</span>
-                <strong><?= number_format($rd['received']) ?> recibidas · <?= number_format($rd['verified']) ?> verificadas</strong>
+              <div class="mt-auto pt-2 border-top">
+                <div class="d-flex justify-content-between small">
+                  <span class="text-muted">Cobertura</span>
+                  <strong><?= number_format($rd['with_results']) ?>/<?= number_format($stats['total_jrvs']) ?> JRV (<?= number_format($coverage, 2) ?>%)</strong>
+                </div>
+                <div class="d-flex justify-content-between small">
+                  <span class="text-muted">Actas</span>
+                  <strong><?= number_format($rd['received']) ?> recibidas · <?= number_format($rd['verified']) ?> verificadas</strong>
+                </div>
               </div>
             </div>
           </div>

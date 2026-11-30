@@ -24,7 +24,7 @@ class ElectionResultModel extends Model
 
     public function getResultsByDignity($electionId, $dignityId, $provinceCode = null, $cantonCode = null)
     {
-        $builder = $this->select('candidates.*, political_parties.name as party_name, political_parties.acronym as party_acronym, political_parties.list_number, political_parties.color, SUM(election_results.votes) as total_votes')
+        $builder = $this->select('candidates.*, political_parties.name as party_name, political_parties.acronym as party_acronym, political_parties.list_number, political_parties.color, political_parties.logo as party_logo, SUM(election_results.votes) as total_votes')
             ->join('candidates', 'candidates.id = election_results.candidate_id')
             ->join('political_parties', 'political_parties.id = candidates.political_party_id')
             ->where('election_results.election_id', $electionId)
@@ -46,7 +46,7 @@ class ElectionResultModel extends Model
 
     public function getResultsByProvince($electionId, $dignityId, $provinceCode)
     {
-        return $this->select('candidates.*, political_parties.name as party_name, political_parties.acronym as party_acronym, SUM(election_results.votes) as total_votes')
+        return $this->select('candidates.*, political_parties.name as party_name, political_parties.acronym as party_acronym, political_parties.logo as party_logo, SUM(election_results.votes) as total_votes')
             ->join('polling_stations', 'polling_stations.id = election_results.polling_station_id')
             ->join('candidates', 'candidates.id = election_results.candidate_id')
             ->join('political_parties', 'political_parties.id = candidates.political_party_id')
